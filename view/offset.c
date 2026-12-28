@@ -70,9 +70,10 @@ static int solve(const float S5[5], float *re, float *im) {
 static void make_map(uint8_t map[256], float re, float im, const float m[2]) {
     for (int i = 0; i < 256; i++) {
         const float x = im * g_cos[i] - re * g_sin[i], x2 = x * x;
-        const float as = x * (1.0f + x2 * (0.16667f + x2 * (0.075f + x2 * 0.0446f)))        /* asin */
-                       + m[1] * g_cos[(2 * i) & 255] - m[0] * g_sin[(2 * i) & 255];
-        map[i] = (uint8_t)(int)((float)i + 256.5f - as * (float)(256 / (2 * M_PI)));
+        const float as = x * (1.0f + x2 * (0.16667f + x2 * (0.075f + x2 * 0.0446f)));       /* asin */
+        const float p = (float)i + 256.5f - as * (float)(256 / (2 * M_PI));
+        const int p2 = (2 * (int)p) & 255;      /* without the offset: image_sums measures the image there */
+        map[i] = (uint8_t)(int)(p - (m[1] * g_cos[p2] - m[0] * g_sin[p2]) * (float)(256 / (2 * M_PI)));
     }
 }
 
@@ -138,10 +139,13 @@ void offset_measure(const uint8_t *raw, int n, int ant, int measure, float d[2])
             if (!A[ant].take || !solve(A[ant].s, &r, &i)) {
                 /* nothing measured */
             } else if (A[ant].take == TAKE_IMAGE) {
-                const float k = A[ant].images < 16 ? 1.0f / (float)++A[ant].images : 0.0625f;
-                const float x = A[ant].m[0] + k * r, y = A[ant].m[1] + k * i;
-                if (x * x + y * y < IMAGE_MOST * IMAGE_MOST) { A[ant].m[0] = x; A[ant].m[1] = y; }
-                make_map(A[ant].map, A[ant].re, A[ant].im, A[ant].m);
+                const float x = A[ant].m[0] + r, y = A[ant].m[1] + i;       /* all of the image */
+                if (x * x + y * y < IMAGE_MOST * IMAGE_MOST) {
+                    const float k = A[ant].images < 16 ? 1.0f / (float)++A[ant].images : 0.0625f;
+                    A[ant].m[0] += k * r;
+                    A[ant].m[1] += k * i;
+                    make_map(A[ant].map, A[ant].re, A[ant].im, A[ant].m);
+                }
             } else if (r * r + i * i < 0.5f) {
                 const float k = A[ant].seen < 16 ? 1.0f / (float)++A[ant].seen : 0.0625f;   /* settles in 8 ms */
                 A[ant].re += k * (r - A[ant].re);

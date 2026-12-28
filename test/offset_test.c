@@ -18,7 +18,7 @@ static double noise(void) {
     return ((g_rng >> 8) / 16777216.0 - 0.5) * 0.02;
 }
 
-static double g_re2, g_im2;             /* the image left in the last block's corrected phases */
+static double g_re2, g_im2, g_e2;       /* the last block's corrected phases: the image left, the mean square error */
 static double off_by(const float d[2], double re, double im) { return hypot(d[0] - re, d[1] - im); }
 
 /* a block of phase bytes with the offset (re, im) as a part of the signal's amplitude; d: what offset.c holds */
@@ -34,11 +34,12 @@ static void block(double re, double im, float d[2]) {
         at[k] = g_phase;
     }
     offset_remove(ph, N, 0, 1, d);
-    g_re2 = g_im2 = 0;
+    g_re2 = g_im2 = g_e2 = 0;
     for (int k = 0; k < N; k++) {
         const double e = remainder(ph[k] * 2 * M_PI / 256 - at[k], 2 * M_PI);
         g_re2 -= 2 * e * sin(2 * at[k]) / N;
         g_im2 += 2 * e * cos(2 * at[k]) / N;
+        g_e2 += e * e / N;
     }
 }
 
@@ -57,6 +58,18 @@ static double image_left(double image) {
     return hypot(re, im);
 }
 
+/* the phase's error, rms, beside a large offset and without an image */
+static double error_beside_offset(void) {
+    float d[2];
+    double e2 = 0;
+    offset_forget(0);
+    for (int b = 0; b < 600; b++) {
+        block(0.65, -0.02, d);
+        if (b >= 500) e2 += g_e2 / 100;
+    }
+    return sqrt(e2);
+}
+
 /* blocks after a jump from (0.15, -0.05) to (-0.10, 0.12); how far from the new offset it then is */
 static double after_jump(int regain, int blocks) {
     float d[2];
@@ -72,6 +85,14 @@ int main(void) {
     const double none = image_left(0), some = image_left(0.034);        /* 0.034: measured on a Goggles 3 */
     CHECK(none < 0.004, "an image of %.4f put in where there was none", none);
     CHECK(some < 0.004, "%.4f left of an image of 0.034", some);
+    const double error = error_beside_offset();                         /* 0.049 with the offset's correction alone */
+    CHECK(error < 0.050, "an error of %.4f beside a large offset", error);
+    float over[2];
+    g_image = 0.20;
+    offset_forget(0);
+    for (int b = 0; b < 600; b++) block(0.03, -0.02, over);
+    g_image = 0;
+    CHECK(A[0].m[0] == 0 && A[0].m[1] == 0, "an image over IMAGE_MOST taken: (%.3f, %.3f)", A[0].m[0], A[0].m[1]);
     printf("left of an image of 0.034: %.4f, of none: %.4f\n", some, none);
 
     const double with = after_jump(1, 16), without = after_jump(0, 16);
